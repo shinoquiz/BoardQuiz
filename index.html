@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>手書き回答・判定システム</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card-bg: #ffffff;
+      --primary: #2563eb;
+      --success: #16a34a;
+      --danger: #dc2626;
+      --border: #cbd5e1;
+      --text: #0f172a;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .container {
+      max-width: 900px;
+      width: 100%;
+      margin: 0 auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel {
+      background: var(--card-bg);
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 4px 6px -1px rgba(0,0,0,0.08);
+      border: 1px solid var(--border);
+    }
+    button {
+      font-weight: bold;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+      padding: 10px 16px;
+      font-size: 1rem;
+      transition: opacity 0.2s;
+    }
+    button:hover { opacity: 0.85; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* ロール選択（パラメータなし時） */
+    .role-selector {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      margin-top: 40px;
+      text-align: center;
+    }
+    .role-btn {
+      padding: 20px;
+      font-size: 1.2rem;
+      color: white;
+      text-decoration: none;
+      border-radius: 10px;
+      display: block;
+    }
+    .role-btn.host { background: #0f172a; }
+    .role-btn.player { background: var(--primary); }
+
+    /* 参加者画面 */
+    .player-header {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .player-name-input {
+      padding: 8px 12px;
+      font-size: 1rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      flex: 1;
+    }
+    .canvas-wrapper {
+      border: 2px solid #94a3b8;
+      border-radius: 8px;
+      background: #ffffff;
+      touch-action: none;
+      margin-bottom: 12px;
+      position: relative;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 320px;
+      cursor: crosshair;
+    }
+    .player-controls {
+      display: flex;
+      gap: 10px;
+    }
+    .btn-clear { background: #94a3b8; color: white; width: 30%; }
+    .btn-send { background: var(--primary); color: white; flex: 1; }
+    .status-toast {
+      margin-top: 10px;
+      padding: 10px;
+      text-align: center;
+      border-radius: 6px;
+      font-weight: bold;
+      display: none;
+    }
+
+    /* 出題者画面 */
+    .host-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: white;
+      border: 2px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      text-align: center;
+    }
+    .card.correct { border-color: var(--success); background: #f0fdf4; }
+    .card.wrong { border-color: var(--danger); background: #fef2f2; }
+    .preview-img {
+      width: 100%;
+      height: 140px;
+      background: #f8fafc;
+      border: 1px dashed var(--border);
+      border-radius: 6px;
+      object-fit: contain;
+      margin: 8px 0;
+    }
+    .judge-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+    }
+    .btn-correct { background: var(--success); color: white; flex: 1; }
+    .btn-wrong { background: var(--danger); color: white; flex: 1; }
+    .btn-reset-round { background: #64748b; color: white; font-size: 0.85rem; padding: 6px 12px; }
+  </style>
+</head>
+<body>
+
+  <div class="container" id="app"></div>
+
+  <script>
+    const channel = new BroadcastChannel('quiz_handwriting_room');
+    const params = new URLSearchParams(window.location.search);
+    const role = params.get('role'); // 'host' or 'player'
+
+    const app = document.getElementById('app');
+
+    // 1. ロール未指定時のポータル
+    if (!role) {
+      app.innerHTML = `
+        <div class="panel role-selector">
+          <h2>手書き回答システム</h2>
+          <p>参加する役割のリンクを選択してください</p>
+          <a href="?role=host" class="role-btn host">📋 出題者（判定画面）</a>
+          <a href="?role=player" class="role-btn player">✏️ 参加者（回答ボード）</a>
+        </div>
+      `;
+    }
+
+    // 2. 参加者用ボード画面
+    else if (role === 'player') {
+      app.innerHTML = `
+        <div class="panel">
+          <div class="player-header">
+            <input type="text" id="playerName" class="player-name-input" placeholder="名前を入力してください" value="参加者1">
+          </div>
+          <div class="canvas-wrapper">
+            <canvas id="canvas"></canvas>
+          </div>
+          <div class="player-controls">
+            <button class="btn-clear" id="clearBtn">消す</button>
+            <button class="btn-send" id="sendBtn">送信</button>
+          </div>
+          <div id="toast" class="status-toast"></div>
+        </div>
+      `;
+
+      const canvas = document.getElementById('canvas');
+      const ctx = canvas.getContext('2d');
+      const nameInput = document.getElementById('playerName');
+      const toast = document.getElementById('toast');
+      let isDrawing = false;
+
+      function resize() {
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = rect.width * window.devicePixelRatio;
+        canvas.height = rect.height * window.devicePixelRatio;
+        ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#0f172a';
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      function getPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        return { x: clientX - rect.left, y: clientY - rect.top };
+      }
+
+      function start(e) {
+        isDrawing = true;
+        const p = getPos(e);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        e.preventDefault();
+      }
+      function move(e) {
+        if (!isDrawing) return;
+        const p = getPos(e);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        e.preventDefault();
+      }
+      function end() { isDrawing = false; }
+
+      canvas.addEventListener('mousedown', start);
+      canvas.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', end);
+      canvas.addEventListener('touchstart', start, { passive: false });
+      canvas.addEventListener('touchmove', move, { passive: false });
+      window.addEventListener('touchend', end);
+
+      document.getElementById('clearBtn').addEventListener('click', () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      });
+
+      document.getElementById('sendBtn').addEventListener('click', () => {
+        const name = nameInput.value.trim() || '名無し';
+        const img = canvas.toDataURL('image/png');
+        channel.postMessage({ type: 'SUBMIT', name, img });
+
+        toast.style.display = 'block';
+        toast.style.background = '#dbeafe';
+        toast.style.color = '#1e40af';
+        toast.textContent = '送信しました！判定をお待ちください。';
+      });
+
+      // 出題者側からのリセット・判定結果受信
+      channel.onmessage = (e) => {
+        const data = e.data;
+        if (data.type === 'RESET') {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          toast.style.display = 'none';
+        } else if (data.type === 'JUDGE' && data.name === (nameInput.value.trim() || '名無し')) {
+          toast.style.display = 'block';
+          if (data.status === 'correct') {
+            toast.style.background = '#dcfce7';
+            toast.style.color = '#15803d';
+            toast.textContent = '⭕ 正解！';
+          } else if (data.status === 'wrong') {
+            toast.style.background = '#fee2e2';
+            toast.style.color = '#b91c1c';
+            toast.textContent = '❌ 不正解...';
+          }
+        }
+      };
+    }
+
+    // 3. 出題者用判定画面
+    else if (role === 'host') {
+      app.innerHTML = `
+        <div class="panel">
+          <div class="host-header">
+            <h2>出題者 判定パネル</h2>
+            <button class="btn-reset-round" id="resetBtn">次へ（全員クリア）</button>
+          </div>
+          <div class="grid" id="hostGrid"></div>
+        </div>
+      `;
+
+      let submissions = {};
+      const grid = document.getElementById('hostGrid');
+
+      function renderGrid() {
+        grid.innerHTML = '';
+        const names = Object.keys(submissions);
+        if (names.length === 0) {
+          grid.innerHTML = '<p style="color:#64748b; grid-column: 1/-1; text-align:center; padding: 40px 0;">参加者の回答を待っています...</p>';
+          return;
+        }
+
+        names.forEach(name => {
+          const item = submissions[name];
+          const card = document.createElement('div');
+          card.className = `card ${item.status || ''}`;
+          card.innerHTML = `
+            <div style="font-weight:bold; font-size:1.1rem;">${name}</div>
+            <img class="preview-img" src="${item.img}" alt="${name}の回答">
+            <div class="judge-actions">
+              <button class="btn-correct" onclick="judge('${name}', 'correct')">⭕ 正解</button>
+              <button class="btn-wrong" onclick="judge('${name}', 'wrong')">❌ 不正解</button>
+            </div>
+          `;
+          grid.appendChild(card);
+        });
+      }
+
+      window.judge = (name, status) => {
+        if (!submissions[name]) return;
+        submissions[name].status = status;
+        renderGrid();
+        channel.postMessage({ type: 'JUDGE', name, status });
+      };
+
+      document.getElementById('resetBtn').addEventListener('click', () => {
+        submissions = {};
+        renderGrid();
+        channel.postMessage({ type: 'RESET' });
+      });
+
+      channel.onmessage = (e) => {
+        const data = e.data;
+        if (data.type === 'SUBMIT') {
+          submissions[data.name] = { img: data.img, status: 'pending' };
+          renderGrid();
+        }
+      };
+
+      renderGrid();
+    }
+  </script>
+</body>
+</html>
