@@ -51,7 +51,7 @@
     button:hover { opacity: 0.85; }
     button:disabled { opacity: 0.4; cursor: not-allowed; }
 
-    /* ロール選択（パラメータなし時） */
+    /* ロール選択 */
     .role-selector {
       display: flex;
       flex-direction: column;
@@ -70,7 +70,7 @@
     .role-btn.host { background: #0f172a; }
     .role-btn.player { background: var(--primary); }
 
-    /* 参加者画面 */
+    /* 参加者画面 (黒背景ボード) */
     .player-header {
       display: flex;
       gap: 10px;
@@ -85,12 +85,23 @@
       flex: 1;
     }
     .canvas-wrapper {
-      border: 2px solid #94a3b8;
+      border: 3px solid #334155;
       border-radius: 8px;
-      background: #ffffff;
+      background-color: #111827; /* 初期黒背景 */
       touch-action: none;
       margin-bottom: 12px;
-      position: relative;
+      overflow: hidden;
+      transition: background-color 0.4s ease, border-color 0.4s ease;
+    }
+    /* 正解時の緑背景 */
+    .canvas-wrapper.state-correct {
+      background-color: #15803d !important;
+      border-color: #22c55e !important;
+    }
+    /* 不正解時の赤背景 */
+    .canvas-wrapper.state-wrong {
+      background-color: #991b1b !important;
+      border-color: #ef4444 !important;
     }
     canvas {
       display: block;
@@ -102,16 +113,8 @@
       display: flex;
       gap: 10px;
     }
-    .btn-clear { background: #94a3b8; color: white; width: 30%; }
+    .btn-clear { background: #64748b; color: white; width: 30%; }
     .btn-send { background: var(--primary); color: white; flex: 1; }
-    .status-toast {
-      margin-top: 10px;
-      padding: 10px;
-      text-align: center;
-      border-radius: 6px;
-      font-weight: bold;
-      display: none;
-    }
 
     /* 出題者画面 */
     .host-header {
@@ -119,6 +122,24 @@
       justify-content: space-between;
       align-items: center;
       margin-bottom: 16px;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .host-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .btn-reveal {
+      background: #7c3aed;
+      color: white;
+      padding: 8px 16px;
+      font-size: 0.95rem;
+    }
+    .btn-reset-round {
+      background: #64748b;
+      color: white;
+      font-size: 0.95rem;
+      padding: 8px 16px;
     }
     .grid {
       display: grid;
@@ -131,26 +152,38 @@
       border-radius: 10px;
       padding: 12px;
       text-align: center;
+      transition: all 0.3s;
     }
-    .card.correct { border-color: var(--success); background: #f0fdf4; }
-    .card.wrong { border-color: var(--danger); background: #fef2f2; }
+    .card.revealed-correct { border-color: var(--success); background: #f0fdf4; }
+    .card.revealed-wrong { border-color: var(--danger); background: #fef2f2; }
     .preview-img {
       width: 100%;
       height: 140px;
-      background: #f8fafc;
-      border: 1px dashed var(--border);
+      background: #111827;
+      border: 1px solid var(--border);
       border-radius: 6px;
       object-fit: contain;
       margin: 8px 0;
     }
     .judge-actions {
       display: flex;
-      gap: 8px;
+      gap: 6px;
       justify-content: center;
     }
-    .btn-correct { background: var(--success); color: white; flex: 1; }
-    .btn-wrong { background: var(--danger); color: white; flex: 1; }
-    .btn-reset-round { background: #64748b; color: white; font-size: 0.85rem; padding: 6px 12px; }
+    .btn-correct { background: var(--success); color: white; flex: 1; padding: 6px; font-size: 0.85rem; }
+    .btn-wrong { background: var(--danger); color: white; flex: 1; padding: 6px; font-size: 0.85rem; }
+    .btn-selected {
+      outline: 3px solid #0f172a;
+      box-shadow: 0 0 6px rgba(0,0,0,0.3);
+    }
+    .status-badge {
+      font-size: 0.8rem;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-weight: normal;
+      background: #e2e8f0;
+      color: #334155;
+    }
   </style>
 </head>
 <body>
@@ -160,16 +193,16 @@
   <script>
     const channel = new BroadcastChannel('quiz_handwriting_room');
     const params = new URLSearchParams(window.location.search);
-    const role = params.get('role'); // 'host' or 'player'
+    const role = params.get('role');
 
     const app = document.getElementById('app');
 
-    // 1. ロール未指定時のポータル
+    // 1. トップ（ロール選択）
     if (!role) {
       app.innerHTML = `
         <div class="panel role-selector">
           <h2>手書き回答システム</h2>
-          <p>参加する役割のリンクを選択してください</p>
+          <p>参加する役割を選択してください</p>
           <a href="?role=host" class="role-btn host">📋 出題者（判定画面）</a>
           <a href="?role=player" class="role-btn player">✏️ 参加者（回答ボード）</a>
         </div>
@@ -181,23 +214,22 @@
       app.innerHTML = `
         <div class="panel">
           <div class="player-header">
-            <input type="text" id="playerName" class="player-name-input" placeholder="名前を入力してください" value="参加者1">
+            <input type="text" id="playerName" class="player-name-input" placeholder="名前を入力" value="参加者1">
           </div>
-          <div class="canvas-wrapper">
+          <div class="canvas-wrapper" id="canvasWrapper">
             <canvas id="canvas"></canvas>
           </div>
           <div class="player-controls">
             <button class="btn-clear" id="clearBtn">消す</button>
             <button class="btn-send" id="sendBtn">送信</button>
           </div>
-          <div id="toast" class="status-toast"></div>
         </div>
       `;
 
+      const wrapper = document.getElementById('canvasWrapper');
       const canvas = document.getElementById('canvas');
       const ctx = canvas.getContext('2d');
       const nameInput = document.getElementById('playerName');
-      const toast = document.getElementById('toast');
       let isDrawing = false;
 
       function resize() {
@@ -208,7 +240,7 @@
         ctx.lineWidth = 4;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        ctx.strokeStyle = '#0f172a';
+        ctx.strokeStyle = '#ffffff';
       }
       resize();
       window.addEventListener('resize', resize);
@@ -247,33 +279,39 @@
         ctx.clearRect(0, 0, canvas.width, canvas.height);
       });
 
+      function getExportDataUrl() {
+        const offCanvas = document.createElement('canvas');
+        offCanvas.width = canvas.width;
+        offCanvas.height = canvas.height;
+        const offCtx = offCanvas.getContext('2d');
+        offCtx.fillStyle = '#111827';
+        offCtx.fillRect(0, 0, offCanvas.width, offCanvas.height);
+        offCtx.drawImage(canvas, 0, 0);
+        return offCanvas.toDataURL('image/png');
+      }
+
       document.getElementById('sendBtn').addEventListener('click', () => {
         const name = nameInput.value.trim() || '名無し';
-        const img = canvas.toDataURL('image/png');
+        const img = getExportDataUrl();
         channel.postMessage({ type: 'SUBMIT', name, img });
-
-        toast.style.display = 'block';
-        toast.style.background = '#dbeafe';
-        toast.style.color = '#1e40af';
-        toast.textContent = '送信しました！判定をお待ちください。';
       });
 
-      // 出題者側からのリセット・判定結果受信
+      // イベント受信（背景色のみ切り替え）
       channel.onmessage = (e) => {
         const data = e.data;
+        const myName = nameInput.value.trim() || '名無し';
+
         if (data.type === 'RESET') {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
-          toast.style.display = 'none';
-        } else if (data.type === 'JUDGE' && data.name === (nameInput.value.trim() || '名無し')) {
-          toast.style.display = 'block';
-          if (data.status === 'correct') {
-            toast.style.background = '#dcfce7';
-            toast.style.color = '#15803d';
-            toast.textContent = '⭕ 正解！';
-          } else if (data.status === 'wrong') {
-            toast.style.background = '#fee2e2';
-            toast.style.color = '#b91c1c';
-            toast.textContent = '❌ 不正解...';
+          wrapper.className = 'canvas-wrapper';
+        } else if (data.type === 'REVEAL_ALL') {
+          const result = data.results[myName];
+          if (result === 'correct') {
+            wrapper.className = 'canvas-wrapper state-correct';
+          } else if (result === 'wrong') {
+            wrapper.className = 'canvas-wrapper state-wrong';
+          } else {
+            wrapper.className = 'canvas-wrapper';
           }
         }
       };
@@ -285,48 +323,77 @@
         <div class="panel">
           <div class="host-header">
             <h2>出題者 判定パネル</h2>
-            <button class="btn-reset-round" id="resetBtn">次へ（全員クリア）</button>
+            <div class="host-actions">
+              <button class="btn-reveal" id="revealBtn">📢 一斉に結果発表</button>
+              <button class="btn-reset-round" id="resetBtn">次へ（クリア）</button>
+            </div>
           </div>
           <div class="grid" id="hostGrid"></div>
         </div>
       `;
 
       let submissions = {};
+      let isRevealed = false;
       const grid = document.getElementById('hostGrid');
 
       function renderGrid() {
         grid.innerHTML = '';
         const names = Object.keys(submissions);
         if (names.length === 0) {
-          grid.innerHTML = '<p style="color:#64748b; grid-column: 1/-1; text-align:center; padding: 40px 0;">参加者の回答を待っています...</p>';
+          grid.innerHTML = '<p style="color:#64748b; grid-column: 1/-1; text-align:center; padding: 40px 0;">回答を待っています...</p>';
           return;
         }
 
         names.forEach(name => {
           const item = submissions[name];
           const card = document.createElement('div');
-          card.className = `card ${item.status || ''}`;
+          
+          let cardClass = 'card';
+          if (isRevealed) {
+            cardClass += item.status === 'correct' ? ' revealed-correct' : item.status === 'wrong' ? ' revealed-wrong' : '';
+          }
+          card.className = cardClass;
+
+          let statusText = '未判定';
+          if (item.status === 'correct') statusText = isRevealed ? '⭕ 正解' : '判定: ⭕（未開示）';
+          if (item.status === 'wrong') statusText = isRevealed ? '❌ 不正解' : '判定: ❌（未開示）';
+
           card.innerHTML = `
-            <div style="font-weight:bold; font-size:1.1rem;">${name}</div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <span style="font-weight:bold; font-size:1.05rem;">${name}</span>
+              <span class="status-badge">${statusText}</span>
+            </div>
             <img class="preview-img" src="${item.img}" alt="${name}の回答">
             <div class="judge-actions">
-              <button class="btn-correct" onclick="judge('${name}', 'correct')">⭕ 正解</button>
-              <button class="btn-wrong" onclick="judge('${name}', 'wrong')">❌ 不正解</button>
+              <button class="btn-correct ${item.status === 'correct' ? 'btn-selected' : ''}" onclick="setJudge('${name}', 'correct')">⭕ 正解</button>
+              <button class="btn-wrong ${item.status === 'wrong' ? 'btn-selected' : ''}" onclick="setJudge('${name}', 'wrong')">❌ 不正解</button>
             </div>
           `;
           grid.appendChild(card);
         });
       }
 
-      window.judge = (name, status) => {
+      window.setJudge = (name, status) => {
         if (!submissions[name]) return;
         submissions[name].status = status;
         renderGrid();
-        channel.postMessage({ type: 'JUDGE', name, status });
       };
+
+      document.getElementById('revealBtn').addEventListener('click', () => {
+        isRevealed = true;
+        renderGrid();
+
+        const results = {};
+        Object.keys(submissions).forEach(name => {
+          results[name] = submissions[name].status;
+        });
+
+        channel.postMessage({ type: 'REVEAL_ALL', results });
+      });
 
       document.getElementById('resetBtn').addEventListener('click', () => {
         submissions = {};
+        isRevealed = false;
         renderGrid();
         channel.postMessage({ type: 'RESET' });
       });
@@ -334,7 +401,8 @@
       channel.onmessage = (e) => {
         const data = e.data;
         if (data.type === 'SUBMIT') {
-          submissions[data.name] = { img: data.img, status: 'pending' };
+          const prevStatus = submissions[data.name] ? submissions[data.name].status : 'pending';
+          submissions[data.name] = { img: data.img, status: prevStatus };
           renderGrid();
         }
       };
